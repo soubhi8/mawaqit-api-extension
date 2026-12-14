@@ -19,6 +19,12 @@ class Settings(BaseSettings):
     # Mosque search (optional), url of a SearXNG instance with the json format enabled
     SEARXNG_URL: Optional[str] = None
 
+    # Camoufox REST (optional), renders mawaqit pages in a real browser.
+    # Needed since mawaqit stopped putting confData in the page html.
+    CAMOUFOX_URL: Optional[str] = None
+    CAMOUFOX_TOKEN: Optional[str] = None
+    CAMOUFOX_TIMEOUT: float = 90.0
+
     @model_validator(mode="after")
     def _check_auth(self):
         if self.ENABLE_AUTH and not self.BEARER_TOKEN:

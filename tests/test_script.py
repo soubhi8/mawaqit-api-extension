@@ -60,11 +60,13 @@ def test_fetch_mawaqit_extracts_and_caches_config(monkeypatch):
     result = script.fetch_mawaqit("test-mosque")
 
     assert result == payload
+    key = script._cache_key("test-mosque")
+    assert key.startswith("test-mosque:")
     assert calls == [
-        ("get", "test-mosque"),
+        ("get", key),
         ("request", "https://mawaqit.net/fr/test-mosque"),
     ]
-    assert cache_calls == [("test-mosque", payload, 604800)]
+    assert cache_calls == [(key, payload, 86400)]
 
 
 def test_fetch_mawaqit_uses_cached_config(monkeypatch):
@@ -110,6 +112,105 @@ def test_fetch_mawaqit_reports_missing_conf_data(monkeypatch):
 
     assert error.value.status_code == 500
     assert "confData" in error.value.detail
+
+
+RENDERED_HTML = """
+<html><head><title>Mosquee Test | Mawaqit - Horaire de priere</title></head><body>
+<div class="chourouk custom-time"><div class="name">Chourouk</div>
+  <div class="time chourouk-id"><div>08:37</div></div></div>
+<div class="joumouaa-id time"><div>12:30</div></div>
+<div class="joumouaa2-id"><div>13:30</div></div>
+<div class="prayers">
+  <div class="prayer-highlighted"><div class="name">Fajr</div><div class="time"><div>07:14</div></div><div class="wait">+10</div></div>
+  <div><div class="name">Dhuhr</div><div class="time"><div>12:50</div></div><div class="wait">13:30</div></div>
+  <div><div class="name">Asr</div><div class="time"><div>14:37</div></div><div class="wait">+10</div></div>
+  <div><div class="name">Maghrib</div><div class="time"><div>16:57</div></div><div class="wait">+7</div></div>
+  <div><div class="name">Isha</div><div class="time"><div>18:17</div></div><div class="wait">+10</div></div>
+</div>
+<script type="application/octet-stream" id="screen-payload">encrypted</script>
+</body></html>
+"""
+
+
+def test_fetch_mawaqit_reads_rendered_page_without_conf_data(monkeypatch):
+    monkeypatch.setattr(script, "redisClient", None)
+    monkeypatch.setattr(script.requests, "get", lambda _: FakeResponse(text=RENDERED_HTML))
+
+    data = script.fetch_mawaqit("test-mosque")
+
+    assert data == {
+        "source": "rendered-page",
+        "name": "Mosquee Test",
+        "times": ["07:14", "12:50", "14:37", "16:57", "18:17"],
+        "shuruq": "08:37",
+        "iqama": ["+10", "13:30", "+10", "+7", "+10"],
+        "jumua": ["12:30", "13:30"],
+    }
+    assert script.get_prayer_times_of_the_day("test-mosque")["sunrise"] == "08:37"
+
+
+def test_rendered_page_has_no_calendar(monkeypatch):
+    monkeypatch.setattr(script, "redisClient", None)
+    monkeypatch.setattr(script.requests, "get", lambda _: FakeResponse(text=RENDERED_HTML))
+
+    with pytest.raises(HTTPException) as error:
+        script.get_month("test-mosque", 1)
+
+    assert error.value.status_code == 503
+
+
+def test_get_display_builds_e_ink_payload(monkeypatch):
+    monkeypatch.setattr(script, "redisClient", None)
+    monkeypatch.setattr(script.requests, "get", lambda _: FakeResponse(text=RENDERED_HTML))
+
+    display = script.get_display("test-mosque")
+
+    assert display["name"] == "Mosquee Test"
+    assert display["times"] == {
+        "fajr": "07:14", "sunrise": "08:37", "dohr": "12:50",
+        "asr": "14:37", "maghreb": "16:57", "icha": "18:17",
+    }
+    assert display["iqama"] == {
+        "fajr": "07:24", "dohr": "13:30", "asr": "14:47", "maghreb": "17:04", "icha": "18:27",
+    }
+    assert display["next"]["name"] in {"fajr", "dohr", "asr", "maghreb", "icha"}
+
+
+def test_fetch_mawaqit_uses_camoufox_when_configured(monkeypatch):
+    monkeypatch.setattr(script, "redisClient", None)
+    monkeypatch.setattr(script.settings, "CAMOUFOX_URL", "http://camoufox:8000/")
+    monkeypatch.setattr(script.settings, "CAMOUFOX_TOKEN", "secret")
+    monkeypatch.setattr(script.time, "sleep", lambda _: None)
+    seen = []
+
+    class Resp:
+        def __init__(self, data):
+            self.data = data
+
+        def json(self):
+            return self.data
+
+        def raise_for_status(self):
+            pass
+
+    def fake_post(url, json, headers, timeout):
+        seen.append(("post", url, json["url"], headers["Authorization"]))
+        return Resp({"id": "job1", "status": "queued"})
+
+    statuses = iter(["running", "succeeded"])
+
+    def fake_get(url, headers, timeout):
+        seen.append(("get", url))
+        if url.endswith("/result"):
+            return Resp({"html": RENDERED_HTML})
+        return Resp({"status": next(statuses)})
+
+    monkeypatch.setattr(script.requests, "post", fake_post)
+    monkeypatch.setattr(script.requests, "get", fake_get)
+
+    assert script.fetch_mawaqit("test-mosque")["times"][0] == "07:14"
+    assert seen[0] == ("post", "http://camoufox:8000/jobs", "https://mawaqit.net/fr/test-mosque", "Bearer secret")
+    assert seen[-1] == ("get", "http://camoufox:8000/jobs/job1/result")
 
 
 def test_fetch_mawaqit_propagates_request_errors(monkeypatch):

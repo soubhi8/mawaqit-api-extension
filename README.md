@@ -8,6 +8,21 @@ the idea behind this api is to create an api web app that uses the mawaqit websi
 to fetch prayer times and return them in json with the minimum information needed,
 the current website is using php so it's returning the whole html every get request.
 
+## Camoufox (needed since mawaqit removed confData)
+
+Mawaqit no longer puts `confData` in the page html; the data is now an encrypted
+payload that the page's JavaScript decodes. Set `CAMOUFOX_URL` (and `CAMOUFOX_TOKEN`)
+to a Camoufox REST instance: the api renders the mosque page in that browser and reads
+today's times, iqama and jumua from the page. Results are cached per mosque per day
+when Redis is enabled.
+
+From the rendered page only the times of the day are available: `/prayer-times`,
+`/next-prayer-times` (passed prayers keep today's time) and `/display` work, while
+`/calendar*`, `/announcements` and `/services` answer 503.
+
+`GET /api/v1/{masjid_id}/display` returns a small payload for e-ink screens:
+name, date, the six times, iqama times, jumua and the next prayer.
+
 ## Documentation
 
 Find the installation and usage documentation [here](https://mrsofiane.me/mawaqit-api).

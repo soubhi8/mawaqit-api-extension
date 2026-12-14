@@ -22,9 +22,10 @@ pytestmark = [
 def test_prayer_times_from_live_mawaqit(monkeypatch):
     monkeypatch.setattr(settings, "ENABLE_AUTH", False)
     monkeypatch.setattr(script, "redisClient", None)
-    monkeypatch.setattr(
-        script.requests, "get", partial(script.requests.get, timeout=20)
-    )
+    if not settings.CAMOUFOX_URL:
+        monkeypatch.setattr(
+            script.requests, "get", partial(script.requests.get, timeout=20)
+        )
 
     with TestClient(app) as client:
         response = client.get("/api/v1/assalam-argenteuil/prayer-times")
