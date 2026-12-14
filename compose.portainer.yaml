@@ -1,0 +1,46 @@
+# Stack for Portainer: Stacks > Add stack > Repository, compose path compose.portainer.yaml.
+# Set CAMOUFOX_URL and CAMOUFOX_TOKEN (and optionally TZ, HOST_PORT) as stack environment variables.
+services:
+  mawaqit-api:
+    build: .
+    image: mawaqit-api:portainer
+    restart: unless-stopped
+    depends_on: [mawaqit-redis]
+    mem_limit: 256m
+    ports: ["${HOST_PORT:-8091}:80"]
+    environment:
+      CAMOUFOX_URL: ${CAMOUFOX_URL}
+      CAMOUFOX_TOKEN: ${CAMOUFOX_TOKEN}
+      CAMOUFOX_TIMEOUT: ${CAMOUFOX_TIMEOUT:-90}
+      ENABLE_REDIS: "True"
+      REDIS_URI: redis://mawaqit-redis:6379
+      RATE_LIMIT: ${RATE_LIMIT:-60/minute}
+      ENABLE_AUTH: ${ENABLE_AUTH:-False}
+      BEARER_TOKEN: ${BEARER_TOKEN:-}
+      SEARXNG_URL: ${SEARXNG_URL:-}
+      TZ: ${TZ:-Europe/Amsterdam}
+    networks: [proxy, default]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=proxy
+      - traefik.http.routers.mawaqit.rule=Host(`mawaqit.local`)
+      - traefik.http.routers.mawaqit.entrypoints=web
+      - traefik.http.services.mawaqit.loadbalancer.server.port=80
+
+  mawaqit-redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    mem_limit: 64m
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck: {disable: true}
+    volumes:
+      - type: volume
+        source: redis-data
+        target: /data
+        volume: {nocopy: true}
+
+networks:
+  proxy: {external: true}
+
+volumes:
+  redis-data:
